@@ -22,6 +22,8 @@ const E_MARBLE = 0.55;
 const E_STATIC = 0.3;
 const E_KIN = 0.6;
 const E_PEG = 0.2;
+const E_BOUNCY = 1.0; // rubber side walls in the bumper section
+const BOUNCY_KICK = 7;
 const E_WALL = 0.15; // sliding walls: marbles stop at the face rather than bouncing away
 const BOUNCE_MIN = 0.9; // below this normal speed collisions are perfectly inelastic
 const MU = 0.15;
@@ -241,7 +243,7 @@ export class Race {
   }
 
   _collideStatic() {
-    const c = this.course, p = this.pos, tris = c.tris, triN = c.triN, caps = c.staticCapsules;
+    const c = this.course, p = this.pos, tris = c.tris, triN = c.triN, triKind = c.triKind, caps = c.staticCapsules;
     const cell = c.gridCell;
     for (let i = 0; i < this.n; i++) {
       const o = i * 3;
@@ -259,13 +261,16 @@ export class Race {
           const d2 = dx * dx + dy * dy + dz * dz;
           if (d2 >= R * R) continue;
           let dist = Math.sqrt(d2);
+          const bouncy = triKind[id] === 4;
+          let nx, ny, nz, pen;
           if (dist < 1e-9) {
             const s = pd >= 0 ? 1 : -1;
-            dx = triN[id * 3] * s; dy = triN[id * 3 + 1] * s; dz = triN[id * 3 + 2] * s; dist = 1;
-            this._resolve(i, dx, dy, dz, R, 0, 0, 0, E_STATIC);
+            nx = triN[id * 3] * s; ny = triN[id * 3 + 1] * s; nz = triN[id * 3 + 2] * s; pen = R;
           } else {
-            this._resolve(i, dx / dist, dy / dist, dz / dist, R - dist, 0, 0, 0, E_STATIC);
+            nx = dx / dist; ny = dy / dist; nz = dz / dist; pen = R - dist;
           }
+          this._resolve(i, nx, ny, nz, pen, 0, 0, 0, bouncy ? E_BOUNCY : E_STATIC);
+          if (bouncy) this._kick(o, nx, ny, nz, BOUNCY_KICK);
         } else {
           const cap = caps[-id - 1];
           closestOnSeg(px, py, pz, cap.a[0], cap.a[1], cap.a[2], cap.b[0], cap.b[1], cap.b[2]);
@@ -275,17 +280,19 @@ export class Race {
           if (d2 >= rr * rr || d2 < 1e-18) continue;
           const dist = Math.sqrt(d2);
           const nx = dx / dist, ny = dy / dist, nz = dz / dist;
-          this._resolve(i, nx, ny, nz, rr - dist, 0, 0, 0, E_PEG);
-          if (cap.kick) {
-            // pinball bumper: guarantee an outward speed of at least `kick`
-            const v = this.vel, vn = v[o] * nx + v[o + 1] * ny + v[o + 2] * nz;
-            if (vn < cap.kick) {
-              const k = cap.kick - vn;
-              v[o] += nx * k; v[o + 1] += ny * k; v[o + 2] += nz * k;
-            }
-          }
+          this._resolve(i, nx, ny, nz, rr - dist, 0, 0, 0, cap.e ?? E_PEG);
+          if (cap.kick) this._kick(o, nx, ny, nz, cap.kick);
         }
       }
+    }
+  }
+
+  // pinball-style surface: guarantee an outward speed of at least `kick`
+  _kick(o, nx, ny, nz, kick) {
+    const v = this.vel, vn = v[o] * nx + v[o + 1] * ny + v[o + 2] * nz;
+    if (vn < kick) {
+      const k = kick - vn;
+      v[o] += nx * k; v[o + 1] += ny * k; v[o + 2] += nz * k;
     }
   }
 

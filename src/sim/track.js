@@ -4,28 +4,42 @@
 
 import { dsin, dcos, TWO_PI } from './dmath.js';
 
-export const MARBLE_R = 0.5;
-export const COURSE_VERSION = 3;
+export const MARBLE_R = 0.4;
+export const COURSE_VERSION = 5;
 
 const SPACING = 0.75; // centreline sample spacing (horizontal units)
 const DEG = 0.017453292519943295;
-const CHAMFER = 0.45;
+const SIDE = [0.45, 0.45]; // default cove at the foot of each wall: [width, height]
+const COVE_STEPS = 4; // segments in each curved cove
+// quarter-circle table (deterministic trig, evaluated once)
+const COVE = [];
+for (let i = 0; i <= COVE_STEPS; i++) {
+  const a = (i / COVE_STEPS) * 1.5707963267948966;
+  COVE.push([dcos(a), dsin(a)]);
+}
 const GRID_CELL = 3;
+const PIN_E = 0.85; // springy plinko pins
+const PIN_KICK = 2.5;
 
 /*
  * Segment list. Angles are in degrees, positive = turn right.
  * w  = half-width (number, or [start, end] to taper)
  * wall = wall height, bank = banking in degrees for turns
+ * side = [width, height] of the curved cove where floor meets wall
  */
 const SEGMENTS = [
-  // --- calm start ---
-  { zone: 'start', type: 'straight', len: 22, drop: 3.5, w: [7, 3], wall: 2.6, startCap: true },
-  { type: 'straight', len: 22, drop: 3.2, w: 3, wall: 2.2 },
+  // --- start: a steep plinko board that shuffles the field before the course proper ---
+  {
+    // deep curved sides roll anything hugging the wall back into the pins
+    zone: 'start', type: 'straight', len: 30, drop: 11, w: 7, wall: 2.8, startCap: true, side: [2.8, 1.8],
+    obstacles: [{ kind: 'plinko', from: 7, to: 27, rowGap: 2 }],
+  },
+  { type: 'straight', len: 14, drop: 2, w: [7, 3], wall: 2.4 },
   { type: 'turn', radius: 10, angle: 90, drop: 2.5, w: 3, wall: 3, bank: 12 },
   { type: 'straight', len: 8, drop: 1, w: [3, 5], wall: 2.2 },
   {
     // 1. pinball bumpers (cylinders)
-    zone: 'bumpers', type: 'straight', len: 30, drop: 6, w: 5, wall: 2.4,
+    zone: 'bumpers', type: 'straight', len: 30, drop: 10, w: 5, wall: 2.4, bouncyWalls: true, side: [0.08, 0.08],
     obstacles: [{ kind: 'bumpers', at: [[0.18, -2.2], [0.18, 2.2], [0.45, 0], [0.72, -2.5], [0.72, 2.5], [0.92, 0]] }],
   },
   { type: 'straight', len: 6, drop: 0.8, w: [5, 3.5], wall: 2.2 },
@@ -54,7 +68,7 @@ const SEGMENTS = [
   { type: 'straight', len: 8, drop: 1, w: [4, 6], wall: 2.2 },
   {
     // 4. peg field
-    zone: 'pegs', type: 'straight', len: 36, drop: 5.5, w: 6, wall: 2.2,
+    zone: 'pegs', type: 'straight', len: 36, drop: 7.5, w: 6, wall: 2.2,
     obstacles: [{ kind: 'pegs', from: 3, to: 33, rowGap: 4 }],
   },
   { type: 'straight', len: 8, drop: 1, w: [6, 3], wall: 2.2 },
@@ -107,7 +121,7 @@ const norm = (a) => {
 const smooth01 = (x) => x * x * (3 - 2 * x);
 
 function buildCenterline() {
-  const P = [], T = [], RV = [], U = [], S = [], HW = [], WH = [], SEG = [], BANK = [];
+  const P = [], T = [], RV = [], U = [], S = [], HW = [], WH = [], SEG = [], BANK = [], CW = [], CH = [];
   const segInfo = [];
   let x = 0, y = 0, z = 0, heading = 0;
 
@@ -137,27 +151,38 @@ function buildCenterline() {
       T.push(norm(f));
       HW.push(w0 + (w1 - w0) * smooth01(i / n));
       WH.push(seg.wall);
+      CW.push((seg.side || SIDE)[0]);
+      CH.push((seg.side || SIDE)[1]);
       SEG.push(k);
       BANK.push(bank);
     }
     segInfo.push({ start, end: P.length - 1, ...seg });
   }
 
-  // smooth banking and wall heights so transitions are gentle
+  // smooth banking, wall heights and side coves so transitions are gentle
   for (let pass = 0; pass < 3; pass++) {
-    const b = BANK.slice(), w = WH.slice();
+    const b = BANK.slice(), w = WH.slice(), cw = CW.slice(), ch = CH.slice();
     const rad = 6;
     for (let j = 0; j < BANK.length; j++) {
-      let sb = 0, sw = 0, c = 0;
+      let sb = 0, sw = 0, scw = 0, sch = 0, c = 0;
       for (let q = j - rad; q <= j + rad; q++) {
         const qq = q < 0 ? 0 : q >= BANK.length ? BANK.length - 1 : q;
         sb += b[qq];
         sw = sw > w[qq] ? sw : w[qq];
+        scw += cw[qq];
+        sch += ch[qq];
         c++;
       }
       BANK[j] = sb / c;
       WH[j] = sw;
+      CW[j] = scw / c;
+      CH[j] = sch / c;
     }
+  }
+  for (let j = 0; j < CW.length; j++) {
+    const maxW = HW[j] * 0.42, maxH = WH[j] - 0.5;
+    if (CW[j] > maxW) CW[j] = maxW;
+    if (CH[j] > maxH) CH[j] = maxH;
   }
 
   let s = 0;
@@ -174,42 +199,44 @@ function buildCenterline() {
     RV.push(r2);
     U.push(u2);
   }
-  return { P, T, RV, U, S, HW, WH, SEG, segInfo };
+  return { P, T, RV, U, S, HW, WH, CW, CH, SEG, segInfo };
 }
 
-/** Cross-section profile in (lateral, up) coordinates. Index 0..5 */
-function profile2d(hw, wh) {
-  return [
-    [-hw, wh],
-    [-hw, CHAMFER],
-    [-hw + CHAMFER, 0],
-    [hw - CHAMFER, 0],
-    [hw, CHAMFER],
-    [hw, wh],
-  ];
+/**
+ * Cross-section profile in (lateral, up) coordinates: wall top, a curved cove
+ * down to the floor, the flat floor, the mirrored cove, the other wall top.
+ * Always PROFILE_N points; strip 0 and the last strip are the vertical walls.
+ */
+export const PROFILE_N = 2 * COVE_STEPS + 4;
+function profile2d(hw, wh, cw, ch) {
+  const left = [[-hw, wh]];
+  for (const [ca, sa] of COVE) left.push([-hw + cw * (1 - ca), ch * (1 - sa)]);
+  const right = left.map(([a, b]) => [-a, b]).reverse();
+  return left.concat(right);
 }
 
 function buildCourse() {
   const cl = buildCenterline();
-  const { P, RV, U, HW, WH, segInfo } = cl;
+  const { P, RV, U, HW, WH, CW, CH, segInfo } = cl;
   const nS = P.length;
 
   const profileAt = (j) =>
-    profile2d(HW[j], WH[j]).map(([a, b]) => add(P[j], add(scale(RV[j], a), scale(U[j], b))));
+    profile2d(HW[j], WH[j], CW[j], CH[j]).map(([a, b]) => add(P[j], add(scale(RV[j], a), scale(U[j], b))));
   const profiles = [];
   for (let j = 0; j < nS; j++) profiles.push(profileAt(j));
 
   // --- static triangles (9 doubles each) ---
   const tris = [];
-  const triKind = []; // 0 floor, 1 wall, 2 cap, 3 bucket
+  const triKind = []; // 0 floor, 1 wall, 2 cap, 3 bucket, 4 bouncy wall
   const pushTri = (a, b, c, kind) => {
     tris.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
     triKind.push(kind);
   };
   for (let j = 0; j < nS - 1; j++) {
     const A = profiles[j], B = profiles[j + 1];
-    for (let k = 0; k < 5; k++) {
-      const kind = k === 0 || k === 4 ? 1 : 0;
+    const bouncy = segInfo[cl.SEG[j + 1]].bouncyWalls;
+    for (let k = 0; k < PROFILE_N - 1; k++) {
+      const kind = k === 0 || k === PROFILE_N - 2 ? (bouncy ? 4 : 1) : 0;
       pushTri(A[k], A[k + 1], B[k + 1], kind);
       pushTri(A[k], B[k + 1], B[k], kind);
     }
@@ -217,7 +244,7 @@ function buildCourse() {
   const caps = [];
   const addCap = (j) => {
     const pr = profiles[j];
-    for (let k = 1; k < 5; k++) pushTri(pr[0], pr[k], pr[k + 1], 2);
+    for (let k = 1; k < PROFILE_N - 1; k++) pushTri(pr[0], pr[k], pr[k + 1], 2);
     caps.push(j);
   };
   for (const seg of segInfo) {
@@ -269,7 +296,19 @@ function buildCourse() {
           const lats = row % 2 === 0 ? [-2.9, 0, 2.9] : [-4.2, -1.45, 1.45, 4.2];
           for (const lat of lats) {
             const base = add(f.p, scale(f.r, lat));
-            staticCapsules.push({ a: add(base, scale(f.u, -0.3)), b: add(base, scale(f.u, 1.6)), r: 0.35, deco: 'peg' });
+            staticCapsules.push({ a: add(base, scale(f.u, -0.3)), b: add(base, scale(f.u, 1.6)), r: 0.2, deco: 'peg', e: PIN_E, kick: PIN_KICK });
+          }
+        }
+      } else if (o.kind === 'plinko') {
+        // staggered pins, 2.2 apart; the curved sides feed the outer lanes into them
+        const segLen = cl.S[seg.end] - cl.S[seg.start];
+        let row = 0;
+        for (let d = o.from; d <= o.to; d += o.rowGap, row++) {
+          const f = frameAt(seg, d / segLen);
+          const lats = row % 2 === 0 ? [-3.3, -1.1, 1.1, 3.3] : [-4.4, -2.2, 0, 2.2, 4.4];
+          for (const lat of lats) {
+            const base = add(f.p, scale(f.r, lat));
+            staticCapsules.push({ a: add(base, scale(f.u, -0.3)), b: add(base, scale(f.u, 1.4)), r: 0.2, deco: 'pin', e: PIN_E, kick: PIN_KICK });
           }
         }
       } else if (o.kind === 'bumpers') {
@@ -306,24 +345,7 @@ function buildCourse() {
           kind: 'pendulum', pivot, r: f.r, u: f.u, L, bobR: 0.9, amp: o.amp,
           omega: TWO_PI / o.period, phase: o.phase, frame: f,
         });
-      } else if (o.kind === 'slider') {
-      const arg = o.omega * t + o.phase;
-      const off = o.amp * dsin(arg);
-      const vel = o.amp * o.omega * dcos(arg);
-      const q = parts[pi++];
-      q.shape = 2; q.collide = true; q.rad = 0;
-      q.x0 = q.x1 = o.c[0] + o.r[0] * off;
-      q.y0 = q.y1 = o.c[1] + o.r[1] * off;
-      q.z0 = q.z1 = o.c[2] + o.r[2] * off;
-      q.a1x = o.r[0]; q.a1y = o.r[1]; q.a1z = o.r[2];
-      q.a2x = o.u[0]; q.a2y = o.u[1]; q.a2z = o.u[2];
-      q.a3x = o.n[0]; q.a3y = o.n[1]; q.a3z = o.n[2];
-      q.h1 = o.half; q.h2 = o.hh; q.h3 = o.ht;
-      q.vx = o.r[0] * vel; q.vy = o.r[1] * vel; q.vz = o.r[2] * vel;
-      q.wx = q.wy = q.wz = 0; q.ox = q.oy = q.oz = 0;
-      q.bx = q.x0; q.by = q.y0; q.bz = q.z0;
-      q.br = Math.sqrt(o.half * o.half + o.hh * o.hh + o.ht * o.ht);
-    } else if (o.kind === 'pusher') {
+      } else if (o.kind === 'pusher') {
         const f = frameAt(seg, o.at);
         obstacles.push({
           kind: 'pusher', c: add(f.p, scale(f.u, 0.5)), r: f.r, t: f.t, half: 1.5, rad: 0.45, amp: o.amp,
@@ -405,7 +427,7 @@ function buildCourse() {
     S: Float64Array.from(cl.S), HW: Float64Array.from(HW), WH: Float64Array.from(WH),
     sampleSeg: Int32Array.from(cl.SEG),
     segments: segInfo,
-    profiles,
+    profiles, profileN: PROFILE_N,
     tris: Float64Array.from(tris), triN, triKind: Uint8Array.from(triKind), triCount,
     caps,
     bucket,
@@ -413,7 +435,7 @@ function buildCourse() {
     obstacles,
     partCount,
     grid, gridCell: GRID_CELL, gridKey: key,
-    spawn: { j0: startSeg.start + 3, j1: startSeg.start + 15, hMin: 1.5, hMax: 7 },
+    spawn: { j0: startSeg.start + 2, j1: startSeg.start + 7, hMin: 1.2, hMax: 6 },
     finishIndex: finishSeg.start,
     finishS: cl.S[finishSeg.start],
     finishY: P[finishSeg.start][1],

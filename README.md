@@ -3,9 +3,10 @@
 A deterministic 3D physics marble race built with [three.js](https://threejs.org/).
 
 - Choose how many marbles (2–32) and name each one.
-- Marbles drop from randomised positions in the start zone (decided by the **seed**),
-  then race down a course with banked turns, a helix, spinning blades, pendulums,
-  a peg field, sliding pushers, pinball bumpers and walls that slide side to side.
+- Marbles drop from randomised positions (decided by the **seed**) onto a steep plinko
+  board that shuffles the field, then race down a course with banked turns, a helix,
+  spinning blades, pendulums, a peg field, sliding pushers, pinball bumpers between
+  rubber walls, and walls that slide side to side.
   After the finish line the track drops off into a bucket, so finished marbles are
   out of the way (they also stop colliding with marbles still racing).
 - Names float above each marble. Follow any marble, cycle through them, or follow

@@ -192,14 +192,15 @@ export class RaceView {
 
   _buildTrack() {
     const c = this.course, scene = this.scene, nS = c.sampleCount;
+    const NP = c.profileN, mid = NP / 2 - 1;
     const zoneColor = c.segments.map((s) => new THREE.Color(ZONE_COLORS[s.zone] || ZONE_COLORS.track));
 
     const floorMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05, side: THREE.DoubleSide });
     const floor = new THREE.Mesh(
-      this._gridGeometry(nS, 4, (j, k) => c.profiles[j][k + 1], (j, k, out) => {
+      this._gridGeometry(nS, NP - 2, (j, k) => c.profiles[j][k + 1], (j, k, out) => {
         out.copy(zoneColor[c.sampleSeg[j]]);
         if (Math.floor(c.S[j] / 2.25) % 2) out.multiplyScalar(0.88);
-        if (k === 0 || k === 3) out.multiplyScalar(0.8);
+        if (k !== mid) out.multiplyScalar(0.8);
       }),
       floorMat
     );
@@ -211,7 +212,7 @@ export class RaceView {
       side: THREE.DoubleSide, depthWrite: false,
     });
     const rimMat = new THREE.MeshStandardMaterial({ color: '#3d82c9', roughness: 0.4, metalness: 0.3, side: THREE.DoubleSide });
-    for (const [top, bottom] of [[0, 1], [5, 4]]) {
+    for (const [top, bottom] of [[0, 1], [NP - 1, NP - 2]]) {
       const wall = new THREE.Mesh(this._gridGeometry(nS, 2, (j, k) => c.profiles[j][k === 0 ? top : bottom]), wallMat);
       wall.renderOrder = 2;
       scene.add(wall);
@@ -226,11 +227,27 @@ export class RaceView {
       rim.castShadow = true;
       scene.add(rim);
     }
+    // pink rubber bands on the bouncy walls of the bumper section
+    const rubberMat = new THREE.MeshStandardMaterial({ color: '#ff4fa3', emissive: '#7a0f45', roughness: 0.35, side: THREE.DoubleSide });
+    for (const seg of c.segments) {
+      if (!seg.bouncyWalls) continue;
+      const rows = seg.end - seg.start + 1;
+      for (const side of [-1, 1]) {
+        const band = this._gridGeometry(rows, 2, (jj, k) => {
+          const j = seg.start + jj, j3 = j * 3;
+          const lat = side * (c.HW[j] - 0.04), up = k === 0 ? 0.45 : 1.25;
+          return [0, 1, 2].map((d) => c.P[j3 + d] + c.RV[j3 + d] * lat + c.U[j3 + d] * up);
+        });
+        scene.add(new THREE.Mesh(band, rubberMat));
+      }
+    }
+
     // floor underside trim for a bit of thickness
     const under = new THREE.Mesh(
       this._gridGeometry(nS, 2, (j, k) => {
-        const p = c.profiles[j][k === 0 ? 1 : 4];
-        return [p[0] - c.U[j * 3] * 0.6, p[1] - c.U[j * 3 + 1] * 0.6, p[2] - c.U[j * 3 + 2] * 0.6];
+        // under the full width, at floor level (the coves can rise well above it)
+        const j3 = j * 3, lat = (k === 0 ? -1 : 1) * c.HW[j];
+        return [0, 1, 2].map((d) => c.P[j3 + d] + c.RV[j3 + d] * lat - c.U[j3 + d] * 0.6);
       }),
       new THREE.MeshStandardMaterial({ color: '#36577a', roughness: 0.8, side: THREE.DoubleSide })
     );
@@ -241,7 +258,7 @@ export class RaceView {
     for (const j of c.caps) {
       const pr = c.profiles[j];
       const pos = [];
-      for (let k = 1; k < 5; k++) pos.push(...pr[0], ...pr[k], ...pr[k + 1]);
+      for (let k = 1; k < NP - 1; k++) pos.push(...pr[0], ...pr[k], ...pr[k + 1]);
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.computeVertexNormals();
@@ -295,6 +312,7 @@ export class RaceView {
   _buildObstacles() {
     const c = this.course, scene = this.scene;
     const pegMat = new THREE.MeshStandardMaterial({ color: '#f2f5f8', roughness: 0.25, metalness: 0.6 });
+    const pinMat = new THREE.MeshStandardMaterial({ color: '#ffd166', roughness: 0.25, metalness: 0.7 });
     const hubMat = new THREE.MeshStandardMaterial({ color: '#40464f', roughness: 0.4, metalness: 0.7 });
     const bumperMat = new THREE.MeshStandardMaterial({ color: '#ff4fa3', emissive: '#7a0f45', roughness: 0.3, metalness: 0.2 });
     const bumperRing = new THREE.MeshStandardMaterial({ color: '#fff3b0', emissive: '#806a10', roughness: 0.3 });
@@ -311,7 +329,7 @@ export class RaceView {
         scene.add(body, ring);
         continue;
       }
-      scene.add(this._capsuleMesh(cap.a, cap.b, cap.r, cap.deco === 'hub' ? hubMat : pegMat));
+      scene.add(this._capsuleMesh(cap.a, cap.b, cap.r, cap.deco === 'hub' ? hubMat : cap.deco === 'pin' ? pinMat : pegMat));
     }
 
     this.parts = createPartBuffer(c);
@@ -422,7 +440,7 @@ export class RaceView {
 
   _buildLandmarks() {
     const c = this.course;
-    this._arch(c.spawn.j1 + 6, 'START', this._banner('START', '#1e6fd9', '#fff'));
+    this._arch(c.segments[1].end, 'START', this._banner('START', '#1e6fd9', '#fff'));
     this._arch(c.finishIndex, 'FINISH', this._banner('FINISH', '#000', '#fff', true));
 
     // chequered strip on the floor at the finish line
